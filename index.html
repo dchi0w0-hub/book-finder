@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Book Finder – Google Books API (by Luu Yen Nhi)</title>
+  <style>
+    :root { --bg:#f7f7f7; --fg:#111; --muted:#666; --card:#fff; --border:#e5e5e5; }
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+    .container{max-width:1200px;margin:0 auto;padding:24px}
+    .title{font-weight:800;font-size:clamp(20px,3vw,28px);margin:0 0 6px}
+    .sub{color:var(--muted);margin:0 0 18px}
+    .bar{display:flex;gap:12px;flex-wrap:wrap}
+    input[type="text"]{flex:1;min-width:260px;padding:12px 14px;border-radius:14px;border:1px solid var(--border);outline:none}
+    button{padding:12px 16px;border-radius:14px;border:1px solid var(--border);background:var(--card);cursor:pointer}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .row{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0;color:var(--muted);font-size:14px}
+    .grid{display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:14px}
+    @media (min-width:640px){.grid{grid-template-columns:repeat(2,1fr)}}
+    @media (min-width:900px){.grid{grid-template-columns:repeat(3,1fr)}}
+    @media (min-width:1200px){.grid{grid-template-columns:repeat(4,1fr)}}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;min-height:100%}
+    .thumb{aspect-ratio:3/4;background:#eee;display:flex;align-items:center;justify-content:center}
+    .thumb img{width:100%;height:100%;object-fit:cover}
+    .body{padding:12px;display:flex;flex-direction:column;gap:4px;flex:1}
+    .name{font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    .meta{font-size:13px;color:var(--muted)}
+    .links{margin-top:auto;display:flex;gap:10px}
+    .links a{font-size:14px}
+    .tips{margin-top:18px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:12px;color:var(--muted);font-size:14px}
+    code{background:#f2f2f2;border:1px solid #e8e8e8;padding:2px 6px;border-radius:8px}
+    .warn{font-size:12px;color:#b45309}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1 class="title">🔎 Book Finder – Google Books API <small style="font-weight:600;color:#7c3aed">(by Luu Yen Nhi)</small></h1>
+    <p class="sub">Demo 1-file HTML chạy trực tiếp. <span class="warn">Lưu ý: Không nên để API key ở client nếu bạn public trang này.</span></p>
+
+    <div class="bar">
+      <input id="q" type="text" placeholder="Nhập từ khóa, ví dụ: inauthor:rowling, intitle:harry, subject:fantasy" value="harry potter" />
+      <button id="searchBtn">Tìm kiếm</button>
+    </div>
+
+    <div class="row">
+      <div id="stat"></div>
+      <div>
+        <button id="prevBtn">← Trước</button>
+        <button id="nextBtn">Sau →</button>
+      </div>
+    </div>
+
+    <div id="grid" class="grid"></div>
+
+    <div class="tips">
+      <div><strong>Mẹo truy vấn:</strong></div>
+      <ul>
+        <li><code>inauthor:rowling</code> – lọc theo tác giả</li>
+        <li><code>intitle:harry</code> – lọc theo tiêu đề</li>
+        <li><code>subject:fantasy</code> – lọc theo chủ đề</li>
+        <li><code>isbn:9780439139595</code> – tra theo ISBN</li>
+        <li>Kết hợp: <code>intitle:data science inauthor:provost</code></li>
+      </ul>
+      <div class="warn">API key dùng trong file này chỉ để test nhanh. Khi làm sản phẩm thật, hãy gọi API qua backend/proxy để ẩn key.</div>
+    </div>
+  </div>
+
+  <script>
+    // ===== CẤU HÌNH =====
+    const API_KEY = "AIzaSyBs-N51CdIjUbcXk6xgvC9q25Vf60wkKd0"; // API key do bạn cung cấp
+    const MAX_RESULTS = 12; // số sách / trang
+
+    // ===== STATE =====
+    let startIndex = 0; // phân trang
+    let totalItems = 0;
+
+    // ===== ELEMENTS =====
+    const qEl = document.getElementById('q');
+    const gridEl = document.getElementById('grid');
+    const statEl = document.getElementById('stat');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const searchBtn = document.getElementById('searchBtn');
+
+    // ===== HELPERS =====
+    function h(tag, attrs = {}, ...children){
+      const el = document.createElement(tag);
+      for (const [k,v] of Object.entries(attrs)){
+        if (k === 'class') el.className = v; else if (k === 'href') { el.setAttribute('href', v); el.target = '_blank'; el.rel = 'noreferrer'; } else el.setAttribute(k, v);
+      }
+      for (const c of children){ el.append(c instanceof Node ? c : document.createTextNode(c)); }
+      return el;
+    }
+
+    function updatePager(){
+      const page = Math.floor(startIndex / MAX_RESULTS) + 1;
+      const totalPages = Math.max(1, Math.ceil(totalItems / MAX_RESULTS));
+      statEl.textContent = totalItems ? `Tổng kết quả: ${totalItems.toLocaleString()} • Trang ${page}/${totalPages}` : '';
+      prevBtn.disabled = startIndex - MAX_RESULTS < 0;
+      nextBtn.disabled = startIndex + MAX_RESULTS >= totalItems;
+    }
+
+    async function search(){
+      const q = qEl.value.trim();
+      const url = new URL('https://www.googleapis.com/books/v1/volumes');
+      url.searchParams.set('q', q || '');
+      url.searchParams.set('key', API_KEY);
+      url.searchParams.set('startIndex', String(startIndex));
+      url.searchParams.set('maxResults', String(MAX_RESULTS));
+
+      gridEl.innerHTML = '<div style="color:#666">Đang tải…</div>';
+      try {
+        const res = await fetch(url.toString());
+        if(!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const items = data.items || [];
+        totalItems = data.totalItems || 0;
+        updatePager();
+
+        gridEl.innerHTML = '';
+        if (!items.length){
+          gridEl.textContent = 'Không có kết quả.';
+          return;
+        }
+
+        for (const it of items){
+          const info = it.volumeInfo || {};
+          const title = info.title || '(Không có tiêu đề)';
+          const authors = info.authors ? info.authors.join(', ') : 'Tác giả không rõ';
+          const thumb = (info.imageLinks && (info.imageLinks.thumbnail || info.imageLinks.smallThumbnail)) || '';
+          const preview = info.previewLink;
+          const infoLink = info.infoLink;
+          const pub = info.publisher || '';
+          const year = (info.publishedDate || '').slice(0,4);
+
+          const card = h('article', {class:'card'},
+            h('div', {class:'thumb'}, thumb ? h('img', {src: thumb, alt: title}) : h('div', {}, 'No cover')),
+            h('div', {class:'body'},
+              h('div', {class:'name'}, title),
+              h('div', {class:'meta'}, authors),
+              h('div', {class:'meta'}, [pub, year].filter(Boolean).join(' • ')),
+              h('div', {class:'links'},
+                preview ? h('a', {href: preview}, 'Xem thử') : '',
+                infoLink ? h('a', {href: infoLink}, 'Chi tiết') : ''
+              )
+            )
+          );
+          gridEl.appendChild(card);
+        }
+      } catch (e){
+        console.error(e);
+        gridEl.innerHTML = '<div style="color:#d00">Lỗi: ' + (e && e.message ? e.message : 'Không xác định') + '</div>';
+      }
+    }
+
+    // ===== EVENTS =====
+    searchBtn.addEventListener('click', () => { startIndex = 0; search(); });
+    qEl.addEventListener('keydown', (e) => { if (e.key === 'Enter'){ startIndex = 0; search(); }});
+    prevBtn.addEventListener('click', () => { startIndex = Math.max(0, startIndex - MAX_RESULTS); search(); });
+    nextBtn.addEventListener('click', () => { startIndex += MAX_RESULTS; search(); });
+
+    // Load đầu tiên
+    search();
+  </script>
+</body>
+</html>
